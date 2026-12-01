@@ -34,6 +34,10 @@ browser.
 - **History with a time slider.** Scrub or play through the centuries and
   watch realms rise, split and fall; an event feed lists what happened and
   why, and the year shows in an antique cartouche.
+- **Easy to read.** Zoom with the mouse wheel or pinch and drag to pan
+  (`+`, `-`, `0` and arrow keys too); the map re-renders sharper as you zoom
+  in. Full screen (`F`) shows just the map, the controls and event feed can
+  be hidden, and text and map labels each come in three sizes.
 - **Chronicle.** The event log told as prose, chapter by century, with
   causes followed back ("famine came to Vunvrumlum after the rains failed
   around Vrobe"). Follows the time slider; filter by realm, people, house or

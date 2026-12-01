@@ -156,6 +156,9 @@ pub struct WorldGenApp {
     map_view: MapView,
     /// Panels shown, and full-screen (map only) mode.
     show_controls: bool,
+    /// Interface text size (egui zoom) and map lettering size.
+    text_size: f32,
+    label_scale: f32,
     show_feed: bool,
     full_screen: bool,
     /// When the zoom or pan last changed (seconds), to wait for it to
@@ -240,6 +243,8 @@ impl WorldGenApp {
             chronicle: Default::default(),
             map_view: MapView::default(),
             show_controls: true,
+            text_size: 1.0,
+            label_scale: 1.0,
             show_feed: true,
             full_screen: false,
             view_changed_at: 0.0,
@@ -352,6 +357,34 @@ impl WorldGenApp {
         }
     }
 
+    /// Text size for the whole interface, and lettering size on the map.
+    fn readability_controls(&mut self, ui: &mut egui::Ui) {
+        const SIZES: [(f32, &str); 3] = [(1.0, "Normal"), (1.25, "Large"), (1.5, "Larger")];
+        ui.horizontal(|ui| {
+            ui.label("Text");
+            for (size, name) in SIZES {
+                if ui.radio(self.text_size == size, name).clicked() && self.text_size != size {
+                    self.text_size = size;
+                    // Applied here (not every frame) so Ctrl +/- still works.
+                    ui.ctx().set_zoom_factor(size);
+                }
+            }
+        });
+        if self.style.is_some() {
+            ui.horizontal(|ui| {
+                ui.label("Labels");
+                for (size, name) in SIZES {
+                    if ui.radio(self.label_scale == size, name).clicked()
+                        && self.label_scale != size
+                    {
+                        self.label_scale = size;
+                        self.texture_dirty = true;
+                    }
+                }
+            });
+        }
+    }
+
     fn export_controls(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label("Scale");
@@ -395,7 +428,10 @@ impl WorldGenApp {
         let (w, h, rgb) = match self.style.and_then(|i| self.styles.get(i)) {
             Some(style) => {
                 let state = self.state.as_ref().expect("ensure_state fills it");
-                let mut canvas = style.scaled(scale).render(&self.world, state);
+                let mut canvas = style
+                    .scaled(scale)
+                    .labelled(self.label_scale)
+                    .render(&self.world, state);
                 if self.export_decorations {
                     if self.era.is_empty() {
                         self.era = era_name(&self.world);
@@ -426,7 +462,7 @@ impl WorldGenApp {
         let state = self.state.as_ref().expect("ensure_state fills it");
         if let Some(style) = self.style.and_then(|i| self.styles.get(i)) {
             let scale = self.render_scale;
-            let style = style.scaled(scale);
+            let style = style.scaled(scale).labelled(self.label_scale);
             let world = &self.world;
             if !self.landscapes.iter().any(|(s, _)| *s == scale) {
                 self.landscapes.push((scale, style.render_landscape(world)));
@@ -634,6 +670,7 @@ impl WorldGenApp {
         if (self.style, self.view) != before {
             self.texture_dirty = true;
         }
+        self.readability_controls(ui);
 
         if self.style.is_none() && matches!(self.view, DebugView::Terrain | DebugView::Heightmap) {
             let toggle = ui

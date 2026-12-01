@@ -96,6 +96,7 @@ impl Job {
         }
         let style = AntiqueStyle {
             scale: settings.scale.max(1),
+            ..Default::default()
         };
         let landscape = style.render_landscape(world);
         let (w, h) = (landscape.width, landscape.height);

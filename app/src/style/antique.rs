@@ -53,11 +53,17 @@ fn land_tint(biome: Biome) -> Colour {
 pub struct AntiqueStyle {
     /// Canvas pixels per world cell.
     pub scale: usize,
+    /// Size of town, landmark and battle lettering relative to normal
+    /// (realm and people names already fill their land).
+    pub label_scale: f32,
 }
 
 impl Default for AntiqueStyle {
     fn default() -> Self {
-        Self { scale: 2 }
+        Self {
+            scale: 2,
+            label_scale: 1.0,
+        }
     }
 }
 
@@ -104,6 +110,14 @@ impl MapStyle for AntiqueStyle {
     fn scaled(&self, scale: usize) -> Box<dyn MapStyle> {
         Box::new(AntiqueStyle {
             scale: scale.max(1),
+            label_scale: self.label_scale,
+        })
+    }
+
+    fn labelled(&self, label_scale: f32) -> Box<dyn MapStyle> {
+        Box::new(AntiqueStyle {
+            scale: self.scale,
+            label_scale,
         })
     }
 
@@ -268,12 +282,13 @@ impl MapStyle for AntiqueStyle {
         lettering::draw_realm_names(&mut canvas, state, s);
         lettering::draw_people_names(&mut canvas, world, state, s);
         lettering::draw_settlements(&mut canvas, state, s);
-        lettering::draw_battles(&mut canvas, state, s);
+        let text = self.label_scale;
+        lettering::draw_battles(&mut canvas, state, s, text);
         calamity::draw_migrations(&mut canvas, state, s);
-        wonders::draw_landmarks(&mut canvas, state, s);
+        wonders::draw_landmarks(&mut canvas, state, s, text);
         calamity::draw_volcanoes(&mut canvas, state, s);
         calamity::draw_plague(&mut canvas, state, s);
-        lettering::draw_settlement_labels(&mut canvas, world, state, s);
+        lettering::draw_settlement_labels(&mut canvas, world, state, s, text);
         frame(&mut canvas, s);
         canvas
     }
@@ -639,7 +654,11 @@ mod tests {
     #[test]
     fn renders_at_the_requested_scale() {
         let world = small_world();
-        let canvas = AntiqueStyle { scale: 2 }.render(&world, &world.history.state_at(0));
+        let canvas = AntiqueStyle {
+            scale: 2,
+            ..Default::default()
+        }
+        .render(&world, &world.history.state_at(0));
         assert_eq!((canvas.width, canvas.height), (192, 192));
         assert!(canvas
             .pixels

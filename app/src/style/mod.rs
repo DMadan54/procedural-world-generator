@@ -44,6 +44,10 @@ pub trait MapStyle {
     /// export).
     fn scaled(&self, scale: usize) -> Box<dyn MapStyle>;
 
+    /// The same style with town and landmark lettering `label_scale` times
+    /// its normal size.
+    fn labelled(&self, label_scale: f32) -> Box<dyn MapStyle>;
+
     /// The whole map for one year, without caching (export and tests).
     fn render(&self, world: &World, state: &HistoryState) -> Canvas {
         self.render_year(world, state, &self.render_landscape(world))

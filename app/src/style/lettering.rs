@@ -135,7 +135,13 @@ impl Rect {
 /// a glyph or an earlier label or leaves the frame; among the rest the one
 /// covering the least water and river wins. Labels that fit nowhere are
 /// dropped, so the smallest places go first.
-pub fn draw_settlement_labels(canvas: &mut Canvas, world: &World, state: &HistoryState, s: f32) {
+pub fn draw_settlement_labels(
+    canvas: &mut Canvas,
+    world: &World,
+    state: &HistoryState,
+    s: f32,
+    text_scale: f32,
+) {
     let w = state.width;
     let list = living(state);
     let mut occupied: Vec<Rect> = list
@@ -163,6 +169,7 @@ pub fn draw_settlement_labels(canvas: &mut Canvas, world: &World, state: &Histor
     let (cw, ch) = (canvas.width as f32, canvas.height as f32);
     for (_, settlement, rank) in order {
         let (face, size) = label_style(rank, s);
+        let size = size * text_scale;
         let m = text::measure(&settlement.name, face, size, 0.0);
         let c = centre(settlement, w, s);
         let g = glyph_radius(rank, s) + 0.9 * s;
@@ -408,7 +415,7 @@ fn draw_arched(canvas: &mut Canvas, cells: &[[f32; 2]], name: &str, s: f32, styl
 
 /// Crossed swords where battles were fought in the last 30 years, fading
 /// with age; the most recent are named in small italic.
-pub fn draw_battles(canvas: &mut Canvas, state: &HistoryState, s: f32) {
+pub fn draw_battles(canvas: &mut Canvas, state: &HistoryState, s: f32, text_scale: f32) {
     const FADE_YEARS: f32 = 30.0;
     let w = state.width;
     for battle in &state.battles {
@@ -446,7 +453,7 @@ pub fn draw_battles(canvas: &mut Canvas, state: &HistoryState, s: f32) {
             (bx - ax).powi(2) + (by - ay).powi(2) < 100.0
         } && state.year >= b.year);
         if age <= 12.0 && !later_nearby {
-            let size = 4.8 * s;
+            let size = 4.8 * s * text_scale;
             let m = text::measure(&battle.name, Face::Italic, size, 0.0);
             let origin = [x - m.width / 2.0, y + k + m.ascent + 0.4 * s];
             text::draw(

@@ -90,7 +90,7 @@ pub fn draw_blight(canvas: &mut Canvas, world: &World, state: &HistoryState, s: 
 }
 
 /// Every landmark standing at this year, with a small italic name.
-pub fn draw_landmarks(canvas: &mut Canvas, state: &HistoryState, s: f32) {
+pub fn draw_landmarks(canvas: &mut Canvas, state: &HistoryState, s: f32, text_scale: f32) {
     let w = state.width;
     for landmark in &state.landmarks {
         let c = landmark.cell as usize;
@@ -109,7 +109,7 @@ pub fn draw_landmarks(canvas: &mut Canvas, state: &HistoryState, s: f32) {
             LandmarkKind::LeylineNexus => star(canvas, at, k, pen),
             LandmarkKind::DrownedCity => towers(canvas, at, k, pen),
         };
-        label(canvas, landmark, at, k, s, ink);
+        label(canvas, landmark, at, k, s * text_scale, ink);
     }
 }
 

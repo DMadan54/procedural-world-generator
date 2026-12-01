@@ -291,7 +291,10 @@ mod tests {
     /// old index panicked. Every frame drawn mid-update must render.
     #[test]
     fn renders_while_history_is_still_the_old_worlds() {
-        let style = AntiqueStyle { scale: 1 };
+        let style = AntiqueStyle {
+            scale: 1,
+            ..Default::default()
+        };
         let mut world = World::generate(&config(1));
         let breaks = |w: &World| {
             w.history
