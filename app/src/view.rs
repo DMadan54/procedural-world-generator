@@ -81,11 +81,6 @@ impl MapView {
             };
         }
     }
-
-    /// Screen pixels per map cell for a world `width` cells wide.
-    pub fn pixels_per_cell(&self, panel: Rect, image: Vec2, width: usize) -> f32 {
-        self.map_rect(panel, image).width() / width.max(1) as f32
-    }
 }
 
 /// Canvas pixels per cell to render at: enough for the map's size on

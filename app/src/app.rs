@@ -1,4 +1,13 @@
 use crate::view::MapView;
+
+/// The sharpest the styled map is rendered (canvas pixels per world cell).
+/// The web renders more slowly and has less memory, so it stops lower.
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_RENDER_SCALE: usize = 6;
+#[cfg(target_arch = "wasm32")]
+const MAX_RENDER_SCALE: usize = 4;
+/// The cap while playing or dragging, so each year redraws quickly.
+const BUSY_RENDER_SCALE: usize = 3;
 use eframe::egui::{self, Color32, ColorImage, Rect, Stroke, TextureHandle, TextureOptions};
 use worldgen_core::{
     BoundaryKind, Heightmap, PlateKind, World, WorldConfig, MAX_DROPLETS, MAX_PLATES,
@@ -167,7 +176,14 @@ pub struct WorldGenApp {
     /// playing).
     state: Option<HistoryState>,
     /// The current style's year-independent layers, cached per world.
-    landscape: Option<Canvas>,
+    /// Rendered landscapes by scale (canvas pixels per cell), most recent
+    /// last; two are kept so playback can drop to a coarser one and back.
+    landscapes: Vec<(usize, Canvas)>,
+    /// The scale the styled map is rendered at, chosen from how large it is
+    /// on screen (see `sharpen`).
+    render_scale: usize,
+    /// A sharper render is waiting for the view to settle.
+    sharpening: bool,
     /// The state at the end of history, for naming realms and settlements
     /// in the event feed.
     names: Option<HistoryState>,
@@ -208,7 +224,9 @@ impl WorldGenApp {
             texture_dirty: true,
             timeline: Timeline::default(),
             state: None,
-            landscape: None,
+            landscapes: Vec::new(),
+            render_scale: 2,
+            sharpening: false,
             names: None,
             era: String::new(),
             selected_realm: None,
@@ -227,7 +245,7 @@ impl WorldGenApp {
     fn world_changed(&mut self) {
         self.texture_dirty = true;
         self.state = None;
-        self.landscape = None;
+        self.landscapes.clear();
         self.names = None;
         self.era.clear();
         self.timeline.selected = None;
@@ -400,10 +418,21 @@ impl WorldGenApp {
         self.ensure_state();
         let state = self.state.as_ref().expect("ensure_state fills it");
         if let Some(style) = self.style.and_then(|i| self.styles.get(i)) {
+            let scale = self.render_scale;
+            let style = style.scaled(scale);
             let world = &self.world;
-            let landscape = self
-                .landscape
-                .get_or_insert_with(|| style.render_landscape(world));
+            if !self.landscapes.iter().any(|(s, _)| *s == scale) {
+                self.landscapes.push((scale, style.render_landscape(world)));
+                if self.landscapes.len() > 2 {
+                    self.landscapes.remove(0);
+                }
+            }
+            let landscape = &self
+                .landscapes
+                .iter()
+                .find(|(s, _)| *s == scale)
+                .expect("just rendered")
+                .1;
             let canvas = style.render_year(world, state, landscape);
             return ColorImage::from_rgb([canvas.width, canvas.height], &canvas.to_rgb8());
         }
@@ -948,9 +977,46 @@ impl WorldGenApp {
         self.texture_dirty = false;
     }
 
+    /// Picks the render scale for the styled map from its size on screen:
+    /// sharper once zooming has settled, coarser at once while playing or
+    /// dragging so playback stays smooth.
+    fn sharpen(&mut self, ctx: &egui::Context) {
+        let Some((_, rect)) = self.last_map else {
+            return;
+        };
+        if self.style.is_none() {
+            self.sharpening = false;
+            return;
+        }
+        let pixels_per_cell =
+            rect.width() * ctx.pixels_per_point() / self.world.config.width.max(1) as f32;
+        let busy = self.timeline.playing || ctx.input(|i| i.pointer.any_down());
+        let cap = if busy {
+            MAX_RENDER_SCALE.min(BUSY_RENDER_SCALE)
+        } else {
+            MAX_RENDER_SCALE
+        };
+        let want = crate::view::render_scale(pixels_per_cell, cap);
+        let settled = ctx.input(|i| i.time) - self.view_changed_at > 0.35;
+        if want != self.render_scale {
+            if (busy && want < self.render_scale) || (settled && !busy) {
+                self.render_scale = want;
+                self.texture_dirty = true;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+        }
+        self.sharpening = want > self.render_scale;
+    }
+
     fn texture_options(&self) -> TextureOptions {
         if self.style.is_some() {
-            TextureOptions::LINEAR
+            // Mipmaps keep small lettering smooth when the map is shown
+            // smaller than it was rendered.
+            TextureOptions {
+                mipmap_mode: Some(egui::TextureFilter::Linear),
+                ..TextureOptions::LINEAR
+            }
         } else {
             TextureOptions::NEAREST
         }
@@ -1142,6 +1208,9 @@ impl WorldGenApp {
                     visible,
                     &format!("Eroding… {:.0}%", progress * 100.0),
                 );
+            }
+            if self.sharpening {
+                badge(ui.painter(), visible, "Sharpening…");
             }
             self.zoom_buttons(ui, panel, image);
         });
@@ -1844,6 +1913,7 @@ impl eframe::App for WorldGenApp {
         if year_changed && (self.style.is_some() || yearly) {
             self.texture_dirty = true;
         }
+        self.sharpen(ctx);
         self.central_panel(ctx);
         self.realm_window(ctx);
         if self.history_ready() {
