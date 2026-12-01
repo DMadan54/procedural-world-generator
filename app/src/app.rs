@@ -161,6 +161,9 @@ pub struct WorldGenApp {
     label_scale: f32,
     show_feed: bool,
     full_screen: bool,
+    /// The browser has been in full screen since we asked (web only).
+    #[cfg(target_arch = "wasm32")]
+    browser_was_full_screen: bool,
     /// When the zoom or pan last changed (seconds), to wait for it to
     /// settle before re-rendering sharper.
     view_changed_at: f64,
@@ -247,6 +250,8 @@ impl WorldGenApp {
             label_scale: 1.0,
             show_feed: true,
             full_screen: false,
+            #[cfg(target_arch = "wasm32")]
+            browser_was_full_screen: false,
             view_changed_at: 0.0,
             last_map: None,
             timelapse: Default::default(),
@@ -1141,9 +1146,17 @@ impl WorldGenApp {
                 self.set_full_screen(ctx, false);
             }
         }
+        // The browser enters full screen a moment after we ask (or refuses,
+        // in an iframe): only follow it out once it has actually been in.
         #[cfg(target_arch = "wasm32")]
-        if self.full_screen && !crate::web::browser_full_screen() {
-            self.full_screen = false;
+        {
+            let browser = crate::web::browser_full_screen();
+            if browser {
+                self.browser_was_full_screen = true;
+            } else if self.browser_was_full_screen {
+                self.browser_was_full_screen = false;
+                self.full_screen = false;
+            }
         }
     }
 
