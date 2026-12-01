@@ -8,6 +8,7 @@ mod style;
 mod timelapse;
 mod timelapse_panel;
 mod timeline;
+mod view;
 
 use app::WorldGenApp;
 

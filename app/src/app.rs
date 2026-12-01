@@ -1,3 +1,4 @@
+use crate::view::MapView;
 use eframe::egui::{self, Color32, ColorImage, Rect, Stroke, TextureHandle, TextureOptions};
 use worldgen_core::{
     BoundaryKind, Heightmap, PlateKind, World, WorldConfig, MAX_DROPLETS, MAX_PLATES,
@@ -142,6 +143,13 @@ pub struct WorldGenApp {
     export_decorations: bool,
     export_grids: bool,
     chronicle: crate::chronicle_panel::ChroniclePanel,
+    /// Zoom and pan of the map.
+    map_view: MapView,
+    /// When the zoom or pan last changed (seconds), to wait for it to
+    /// settle before re-rendering sharper.
+    view_changed_at: f64,
+    /// The panel and the map's screen rectangle as last drawn.
+    last_map: Option<(Rect, Rect)>,
     timelapse: crate::timelapse_panel::TimelapsePanel,
     /// The config last written to the browser address bar.
     linked_config: Option<WorldConfig>,
@@ -208,6 +216,9 @@ impl WorldGenApp {
             export_decorations: true,
             export_grids: false,
             chronicle: Default::default(),
+            map_view: MapView::default(),
+            view_changed_at: 0.0,
+            last_map: None,
             timelapse: Default::default(),
         }
     }
@@ -945,6 +956,103 @@ impl WorldGenApp {
         }
     }
 
+    /// Wheel or pinch zooms about the pointer, dragging pans, a
+    /// double-click fits the map again; `+`, `-`, `0` and the arrow keys
+    /// do the same from the keyboard.
+    fn navigate(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        panel: Rect,
+        image: egui::Vec2,
+    ) {
+        let before = self.map_view;
+        if let Some(pointer) = response.hover_pos() {
+            let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
+            let factor = pinch * (scroll * 0.002).exp();
+            if factor != 1.0 {
+                self.map_view.zoom_about(panel, image, factor, pointer);
+            }
+        }
+        if response.dragged() {
+            self.map_view.pan(panel, image, response.drag_delta());
+        }
+        if response.double_clicked() {
+            self.map_view = MapView::default();
+        }
+        // Keys only when no text box has focus.
+        if !ui.ctx().wants_keyboard_input() {
+            let (zoom_in, zoom_out, fit, arrows) = ui.input(|i| {
+                let key = |k| i.key_pressed(k);
+                let held = |k| i.key_down(k) as i32 as f32;
+                (
+                    key(egui::Key::Plus) || key(egui::Key::Equals),
+                    key(egui::Key::Minus),
+                    key(egui::Key::Num0),
+                    egui::vec2(
+                        held(egui::Key::ArrowLeft) - held(egui::Key::ArrowRight),
+                        held(egui::Key::ArrowUp) - held(egui::Key::ArrowDown),
+                    ) * 600.0
+                        * i.stable_dt.min(0.1),
+                )
+            });
+            if zoom_in || zoom_out {
+                let factor = if zoom_in { 1.5 } else { 1.0 / 1.5 };
+                self.map_view
+                    .zoom_about(panel, image, factor, panel.center());
+            }
+            if fit {
+                self.map_view = MapView::default();
+            }
+            if arrows != egui::Vec2::ZERO {
+                self.map_view.pan(panel, image, arrows);
+                ui.ctx().request_repaint();
+            }
+        }
+        if self.map_view != before {
+            self.view_changed_at = ui.input(|i| i.time);
+        }
+    }
+
+    /// `+`, `−` and Fit in the map's bottom-right corner.
+    fn zoom_buttons(&mut self, ui: &mut egui::Ui, panel: Rect, image: egui::Vec2) {
+        let size = egui::vec2(34.0, 28.0);
+        let corner = panel.right_bottom() - egui::vec2(10.0, 10.0);
+        let buttons = [("Fit", 1.0), ("−", 1.0 / 1.5), ("+", 1.5)];
+        for (k, (label, factor)) in buttons.into_iter().enumerate() {
+            let min = corner - egui::vec2((k + 1) as f32 * (size.x + 4.0), size.y);
+            let rect = Rect::from_min_size(min, size);
+            let hint = match label {
+                "Fit" => "Show the whole map (0 or double-click)",
+                "+" => "Zoom in (+ or the mouse wheel)",
+                _ => "Zoom out (-)",
+            };
+            if ui
+                .put(rect, egui::Button::new(label))
+                .on_hover_text(hint)
+                .clicked()
+            {
+                if label == "Fit" {
+                    self.map_view = MapView::default();
+                } else {
+                    self.map_view
+                        .zoom_about(panel, image, factor, panel.center());
+                }
+                self.view_changed_at = ui.input(|i| i.time);
+            }
+        }
+        if self.map_view.zoom > 1.0 {
+            let text = format!("{:.1}×", self.map_view.zoom);
+            ui.painter().text(
+                corner - egui::vec2(3.0 * (size.x + 4.0) + 8.0, size.y / 2.0),
+                egui::Align2::RIGHT_CENTER,
+                text,
+                egui::FontId::proportional(14.0),
+                Color32::from_black_alpha(200),
+            );
+        }
+    }
+
     fn central_panel(&mut self, ctx: &egui::Context) {
         self.update_texture(ctx);
         // A cheap handle clone, so the panel closure doesn't hold a borrow of
@@ -953,20 +1061,27 @@ impl WorldGenApp {
 
         egui::CentralPanel::default().show(ctx, |ui| {
             let panel = ui.available_rect_before_wrap();
-            let [w, h] = texture.size().map(|v| v as f32);
-            // Fit the whole image in the panel, keeping its aspect ratio.
-            let scale = (panel.width() / w).min(panel.height() / h);
-            let rect = Rect::from_center_size(panel.center(), egui::vec2(w * scale, h * scale));
+            // The map's shape in world cells, so zoom and pan don't jump when
+            // the image is re-rendered at a different resolution.
+            let image = egui::vec2(
+                self.world.config.width.max(1) as f32,
+                self.world.config.height.max(1) as f32,
+            );
+            let response = ui.allocate_rect(panel, egui::Sense::click_and_drag());
+            self.navigate(ui, &response, panel, image);
+            let rect = self.map_view.map_rect(panel, image);
+            self.last_map = Some((panel, rect));
             egui::Image::new(&texture).paint_at(ui, rect);
-            let response = ui.allocate_rect(rect, egui::Sense::click());
             if let Some(pointer) = response.hover_pos() {
                 if !self.landmark_tooltip(&response, rect, pointer) {
                     self.settlement_tooltip(&response, rect, pointer);
                 }
             }
             if response.clicked() {
-                if let (Some(pointer), Some(state)) = (response.interact_pointer_pos(), &self.state)
-                {
+                let pointer = response
+                    .interact_pointer_pos()
+                    .filter(|p| rect.contains(*p));
+                if let (Some(pointer), Some(state)) = (pointer, &self.state) {
                     let w = state.width.max(1);
                     let cell = rect.width() / w as f32;
                     let (x, y) = (
@@ -1002,9 +1117,11 @@ impl WorldGenApp {
                 }
                 _ => {}
             }
+            // Corner furniture sits on the part of the map that's on screen.
+            let visible = rect.intersect(panel);
             if self.style.is_some() || self.view == DebugView::HistoryRealms {
                 if let Some(state) = &self.state {
-                    timeline::draw_cartouche(ui.painter(), rect, state.year, &self.era);
+                    timeline::draw_cartouche(ui.painter(), visible, state.year, &self.era);
                     if let Some(event) = self
                         .timeline
                         .selected
@@ -1018,14 +1135,15 @@ impl WorldGenApp {
                 && self.before_erosion
                 && matches!(self.view, DebugView::Terrain | DebugView::Heightmap)
             {
-                badge(ui.painter(), rect, "Before erosion");
+                badge(ui.painter(), visible, "Before erosion");
             } else if let Some(progress) = self.world.erosion_progress() {
                 badge(
                     ui.painter(),
-                    rect,
+                    visible,
                     &format!("Eroding… {:.0}%", progress * 100.0),
                 );
             }
+            self.zoom_buttons(ui, panel, image);
         });
     }
 
