@@ -24,21 +24,46 @@ pub fn river_width(discharge: f32, threshold: f32, s: f32) -> f32 {
 /// `(segment, at)`. The landscape draws those segments only down to `at`;
 /// the rest depends on the year.
 pub fn avulsions(world: &World) -> Vec<(u32, u32)> {
+    if !history_matches_rivers(world) {
+        return Vec::new();
+    }
     world
         .history
         .events
         .iter()
         .filter_map(|e| match e.kind {
-            EventKind::RiverAvulsion { segment, at, .. } => Some((segment, at)),
+            EventKind::RiverAvulsion { segment, at, .. } if on_a_river(world, segment, at) => {
+                Some((segment, at))
+            }
             _ => None,
         })
         .collect()
+}
+
+/// While the world is being regenerated, the history (and its river
+/// breaks) can still be the previous world's while the rivers are already
+/// new; its segment numbers then point at the wrong rivers. Until history
+/// catches up, rivers are drawn whole.
+fn history_matches_rivers(world: &World) -> bool {
+    world.history_progress().is_none()
+}
+
+/// Whether point `at` of segment `segment` exists.
+fn on_a_river(world: &World, segment: u32, at: u32) -> bool {
+    world
+        .hydrology
+        .segments
+        .get(segment as usize)
+        .is_some_and(|s| (at as usize) < s.points.len())
 }
 
 /// The moving rivers as they run in this year: the old lower course before
 /// the river breaks out; afterwards the new channel, with the old bed as a
 /// faint dotted oxbow.
 pub fn draw_moving_rivers(canvas: &mut Canvas, world: &World, state: &HistoryState, s: f32) {
+    if !history_matches_rivers(world) {
+        return;
+    }
     let threshold = world.config.hydrology.river_threshold.max(1e-3);
     for e in &world.history.events {
         let EventKind::RiverAvulsion {
@@ -51,6 +76,9 @@ pub fn draw_moving_rivers(canvas: &mut Canvas, world: &World, state: &HistorySta
         else {
             continue;
         };
+        if !on_a_river(world, *segment, *at) {
+            continue;
+        }
         let seg = &world.hydrology.segments[*segment as usize];
         let at = *at as usize;
         let to_px = |p: &[f32; 2]| [(p[0] + 0.5) * s, (p[1] + 0.5) * s];
@@ -234,6 +262,64 @@ pub fn draw_migrations(canvas: &mut Canvas, state: &HistoryState, s: f32) {
             [back[0] - hy * 0.9 * s, back[1] + hx * 0.9 * s],
             [back[0] + hy * 0.9 * s, back[1] - hx * 0.9 * s],
             VERMILION,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::style::{AntiqueStyle, MapStyle};
+    use worldgen_core::history::HistoryState;
+    use worldgen_core::{World, WorldConfig};
+
+    fn config(seed: u64) -> WorldConfig {
+        let mut config = WorldConfig {
+            seed,
+            width: 160,
+            height: 160,
+            ..Default::default()
+        };
+        config.erosion.droplets = 4000;
+        config.history.years = 600;
+        config.disasters.floods.per_century = 10.0;
+        config
+    }
+
+    /// The bug behind "stuck at Eroding 98%": once erosion finished, the app
+    /// redrew the landscape from the new rivers while the history (and its
+    /// river breaks) was still the old world's, and slicing a river by an
+    /// old index panicked. Every frame drawn mid-update must render.
+    #[test]
+    fn renders_while_history_is_still_the_old_worlds() {
+        let style = AntiqueStyle { scale: 1 };
+        let mut world = World::generate(&config(1));
+        let breaks = |w: &World| {
+            w.history
+                .events
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e.kind,
+                        worldgen_core::history::EventKind::RiverAvulsion { .. }
+                    )
+                })
+                .count()
+        };
+        assert!(breaks(&world) > 0, "the old world needs a river that moved");
+        world.set_config(&config(2));
+        let mut frames = 0;
+        while !world.advance(1) {
+            let state = HistoryState::initial(&world.realms, &world.settlements, &world.landmarks);
+            let landscape = style.render_landscape(&world);
+            style.render_year(&world, &state, &landscape);
+            frames += 1;
+        }
+        assert!(frames > 0);
+        let landscape = style.render_landscape(&world);
+        style.render_year(
+            &world,
+            &world.history.state_at(world.history.years),
+            &landscape,
         );
     }
 }
