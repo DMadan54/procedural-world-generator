@@ -9,6 +9,8 @@ mod timelapse;
 mod timelapse_panel;
 mod timeline;
 mod view;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 use app::WorldGenApp;
 

@@ -70,11 +70,13 @@ impl Timeline {
 
     /// The bottom bar: transport buttons, speed and the year slider. Returns
     /// true if the year changed.
+    /// The bar along the bottom. `extra` adds buttons at its right end.
     pub fn show_bar(
         &mut self,
         ctx: &egui::Context,
         history: &History,
         progress: Option<f32>,
+        extra: impl FnOnce(&mut egui::Ui),
     ) -> bool {
         let before = self.year;
         let years = history.years;
@@ -132,6 +134,7 @@ impl Timeline {
                             .text(format!("History {:.0}%", p * 100.0)),
                     );
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), extra);
             });
             ui.spacing_mut().slider_width = ui.available_width() - 12.0;
             ui.add(egui::Slider::new(&mut self.year, 0..=years).show_value(false));
@@ -151,6 +154,8 @@ impl Timeline {
         let before = self.year;
         egui::SidePanel::right("events")
             .default_width(280.0)
+            .width_range(200.0..=640.0)
+            .resizable(true)
             .show(ctx, |ui| {
                 ui.add_space(6.0);
                 ui.heading("Events");

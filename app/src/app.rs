@@ -154,6 +154,10 @@ pub struct WorldGenApp {
     chronicle: crate::chronicle_panel::ChroniclePanel,
     /// Zoom and pan of the map.
     map_view: MapView,
+    /// Panels shown, and full-screen (map only) mode.
+    show_controls: bool,
+    show_feed: bool,
+    full_screen: bool,
     /// When the zoom or pan last changed (seconds), to wait for it to
     /// settle before re-rendering sharper.
     view_changed_at: f64,
@@ -235,6 +239,9 @@ impl WorldGenApp {
             export_grids: false,
             chronicle: Default::default(),
             map_view: MapView::default(),
+            show_controls: true,
+            show_feed: true,
+            full_screen: false,
             view_changed_at: 0.0,
             last_map: None,
             timelapse: Default::default(),
@@ -1080,6 +1087,42 @@ impl WorldGenApp {
         }
     }
 
+    /// F or F11 toggles full screen, Esc leaves it (unless a text box has
+    /// the keys). On the web, leaving the browser's full screen some other
+    /// way leaves ours too.
+    fn full_screen_keys(&mut self, ctx: &egui::Context) {
+        if !ctx.wants_keyboard_input() {
+            let (toggle, escape) = ctx.input(|i| {
+                (
+                    i.key_pressed(egui::Key::F) || i.key_pressed(egui::Key::F11),
+                    i.key_pressed(egui::Key::Escape),
+                )
+            });
+            if toggle {
+                self.set_full_screen(ctx, !self.full_screen);
+            } else if escape && self.full_screen {
+                self.set_full_screen(ctx, false);
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        if self.full_screen && !crate::web::browser_full_screen() {
+            self.full_screen = false;
+        }
+    }
+
+    /// Hides everything but the map and the timeline, and asks the window
+    /// (or browser) for the whole screen.
+    fn set_full_screen(&mut self, ctx: &egui::Context, on: bool) {
+        self.full_screen = on;
+        #[cfg(not(target_arch = "wasm32"))]
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = ctx;
+            crate::web::request_browser_full_screen(on);
+        }
+    }
+
     /// `+`, `−` and Fit in the map's bottom-right corner.
     fn zoom_buttons(&mut self, ui: &mut egui::Ui, panel: Rect, image: egui::Vec2) {
         let size = egui::vec2(34.0, 28.0);
@@ -1889,12 +1932,40 @@ impl eframe::App for WorldGenApp {
             self.linked_config = Some(self.config.clone());
         }
         self.advance_pipeline(ctx);
-        self.side_panel(ctx);
+        self.full_screen_keys(ctx);
+        if self.show_controls && !self.full_screen {
+            self.side_panel(ctx);
+        }
         let years = self.world.history.years;
         let progress = self.world.history_progress();
         let mut year_changed = self.timeline.tick(ctx, years);
-        year_changed |= self.timeline.show_bar(ctx, &self.world.history, progress);
-        if self.history_ready() {
+        let mut toggle_full_screen = false;
+        let (controls, feed, full) = (
+            &mut self.show_controls,
+            &mut self.show_feed,
+            self.full_screen,
+        );
+        year_changed |= self
+            .timeline
+            .show_bar(ctx, &self.world.history, progress, |ui| {
+                let label = if full {
+                    "Exit full screen"
+                } else {
+                    "Full screen"
+                };
+                toggle_full_screen = ui
+                    .button(label)
+                    .on_hover_text("Map only (F or F11; Esc leaves)")
+                    .clicked();
+                if !full {
+                    ui.toggle_value(feed, "Events");
+                    ui.toggle_value(controls, "Controls");
+                }
+            });
+        if toggle_full_screen {
+            self.set_full_screen(ctx, !self.full_screen);
+        }
+        if self.history_ready() && self.show_feed && !self.full_screen {
             if self.names.is_none() {
                 self.ensure_state();
             }
